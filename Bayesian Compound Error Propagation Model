@@ -1,0 +1,726 @@
+################################################################################
+#                                                                              
+#  TAXONOMY OF BULLSHIT — Bayesian Compound Error Propagation Model            
+#                                                                              
+#  Authors: May, B., Nunan, J., Palace, M., & Jones, S.                       
+#  Date: February 2026                                                         
+#                                                                              
+#  Purpose: Uses informative priors drawn from empirical literature to          
+#  generate posterior predictions about how compound AI-generated errors        
+#  (factuality x faithfulness x task-specific) propagate through the           
+#  justice system, compared to the independence assumption implicit in the      
+#  Swiss cheese model (Reason, 1990; Dror, 2025).                             
+#                                                                              
+#  Three models compared:                                                      
+#    1. E_additive: independent detection at each stage (Swiss cheese)         
+#    2. E_structural: compound error types reduce detection (beta = 0)         
+#    3. E_compound: compound errors + compound cognitive bias (beta_i > 0)     
+#                                                                              
+#  Dependencies: NONE — base R only (no package installation required)         
+#                                                                              
+#  Usage: source("taxonomy_bayesian_model.R")                                  
+#                                                                              
+################################################################################
+
+set.seed(42)
+N_SAMPLES <- 50000
+
+# --- Output directory: Desktop ---
+output_dir <- file.path(path.expand("~"), "Desktop", "Taxonomy_Bayesian_Model")
+if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
+cat("Output directory:", output_dir, "\n\n")
+
+stage_names <- c("AI-Generated Report", "Supervisory Review",
+                 "Forensic Examination", "Prosecutorial Decision",
+                 "Trial Proceedings")
+n_stages <- 5
+
+
+################################################################################
+#                                                                              
+#  SECTION 1: PRIOR SPECIFICATION — Empirically Grounded                       
+#                                                                              
+#  All parameters modelled as Beta(a, b) distributions, bounded [0, 1].        
+#  Beta(a, b) has mean = a/(a+b), variance = ab/((a+b)^2(a+b+1)).             
+#                                                                              
+#  Prior strength categories:                                                  
+#    Well-informed:       a + b > 10  (multiple empirical sources)             
+#    Moderately informed: a + b = 5-10 (some empirical data)                   
+#    Weakly informed:     a + b = 2-5  (structural constraint + limited data)  
+#                                                                              
+################################################################################
+
+
+# ==============================================================================
+# PRIOR 1: P(AI error at generation) — WELL-INFORMED
+# ==============================================================================
+#
+# Five independent empirical sources measuring AI error rates in
+# legal/policing-adjacent domains:
+#
+#   Study                          Domain                   Error Rate
+#   ------------------------------------------------------------------
+#   Dahl et al. (2024)             Legal hallucinations     0.58-0.88
+#     J. Legal Analysis 16(1), 64-93.
+#     Numerator: queries with fabricated citations/holdings
+#     Denominator: total verifiable legal questions
+#
+#   Halford & Webster (2024)       THRIVE risk assessment   0.375
+#     J. Criminological Research, Policy and Practice.
+#     Numerator: incidents incorrectly risk-classified
+#     Denominator: total incidents assessed (n=100)
+#
+#   Magesh et al. (2025)           Legal RAG tools          0.17-0.33
+#     Stanford HAI.
+#     Numerator: queries returning fabricated case law
+#     Denominator: total verifiable queries (n=202)
+#
+#   Reuel et al. (2025)            Domain reasoning         ~0.33
+#     BetterBench, arXiv.
+#     Numerator: domain questions answered incorrectly
+#     Denominator: total domain-specific questions
+#
+#   Peters & Chin-Yee (2025)       Clinical summaries       0.26-0.73
+#     Artificial Intelligence in Medicine.
+#     Numerator: summaries with overgeneralised claims
+#     Denominator: total summaries evaluated
+#
+# Central tendency for policing ~0.35 (lower than pure legal hallucination,
+# higher than best RAG). Beta(4, 7): mean=0.364, 95% CI [0.12, 0.64]
+
+prior_error_gen <- list(a = 4, b = 7)
+
+
+# ==============================================================================
+# PRIOR 2: P(human fails to detect AI error) — MODERATELY INFORMED
+# Stage-specific, reflecting different institutional roles
+# ==============================================================================
+#
+# Empirical sources informing detection failure across stages:
+#
+#   Study                             Finding
+#   -------------------------------------------------------------------
+#   Saura & Arago (2021)              RisCanvi: officials disagree with
+#     [RisCanvi study]                algorithm only 3.2% of the time
+#                                     (96.8% compliance), despite only
+#                                     18% predictive validity
+#
+#   Lyell & Coiera (2017)             Systematic review: commission
+#     JAMIA 24(2), 423-431.           errors present across domains;
+#                                     accountability alone ineffective
+#
+#   Horowitz et al. (2024)            ~24% commission rate with high-
+#     [Nat'l security AI study]       confidence AI recommendations
+#
+#   Mosier & Manzey (2019)            Meta-analysis: automation bias
+#     HCI International.              robust across domains & expertise
+#
+#   Grgic-Hlaca et al. (2019)         Low automation bias when error
+#     [Algorithmic fairness study]     rate disclosed (32%); high when
+#                                     unknown (typical deployment)
+#
+#   Romeo & Conti (2025)              AI errors compromise judgment
+#     Cognitive Research 186.          even after accurate initial
+#                                     human assessment
+#
+# Stage-specific priors:
+#   Stage 1 Officer review:   Beta(6,3) mean=0.667  (highest compliance)
+#   Stage 2 Supervisory:      Beta(5,4) mean=0.556  (some oversight)
+#   Stage 3 Forensic:         Beta(4,5) mean=0.444  (most independent)
+#   Stage 4 Prosecutorial:    Beta(5,4) mean=0.556  (confirmation bias)
+#   Stage 5 Trial:            Beta(5,5) mean=0.500  (adversarial testing)
+
+prior_fail_detect_a <- c(6, 5, 4, 5, 5)
+prior_fail_detect_b <- c(3, 4, 5, 4, 5)
+
+
+# ==============================================================================
+# PRIOR 3: Compound interaction — WEAKLY INFORMED
+# ==============================================================================
+#
+# KEY THEORETICAL PARAMETER: how much does co-occurrence of multiple
+# error types reduce detection probability?
+#
+# Structural constraint: compound must be harder to detect than single,
+# because compound errors simultaneously exploit different detection gaps.
+#
+#   Peters & Chin-Yee (2025): accuracy prompts nearly doubled
+#     overgeneralisation rates — co-occurring surface competence
+#     actively interferes with error detection. Multiplier ~ 2x.
+#
+# Modelled as: P(fail|compound) = P(fail|single) + (1-P(fail|single)) * r
+# where r = compound_reduction ~ Beta(2, 3)
+# Beta(2,3): mean=0.40, 95% CI [0.05, 0.82]
+
+prior_compound_red <- list(a = 2, b = 3)
+
+
+# ==============================================================================
+# PRIOR 4: Compound cognitive bias amplification — WEAKLY INFORMED
+# ==============================================================================
+#
+#   Dror et al. (2006). Forensic Sci Intl 156(1), 74-78.
+#     -> 17% of forensic decisions changed by biasing context
+#
+#   Parasuraman & Manzey (2010). Human Factors 52(3), 381-410.
+#     -> Automation bias robust in experts and novices; training-resistant
+#
+#   Dror (2025). Handbook of Legal Reasoning and Argumentation.
+#     -> Bias cascade and snowball effects across justice stages
+#
+#   Stage 1: Beta(1, 10) mean=0.091  (no human actor)
+#   Stage 2: Beta(2, 5)  mean=0.286  (automation bias)
+#   Stage 3: Beta(2.5,5) mean=0.333  (anchoring+context)
+#   Stage 4: Beta(3, 5)  mean=0.375  (confirmation bias)
+#   Stage 5: Beta(2, 6)  mean=0.250  (belief perseverance)
+
+prior_bias_a <- c(1, 2, 2.5, 3, 2)
+prior_bias_b <- c(10, 5, 5, 5, 6)
+
+
+################################################################################
+#                                                                              
+#  SECTION 2: MONTE CARLO PROPAGATION                                          
+#                                                                              
+################################################################################
+
+cat(strrep("=", 70), "\n")
+cat(sprintf("MONTE CARLO PROPAGATION (%s samples)\n", format(N_SAMPLES, big.mark=",")))
+cat(strrep("=", 70), "\n\n")
+
+# --- Sample from all priors ---
+error_gen <- rbeta(N_SAMPLES, prior_error_gen$a, prior_error_gen$b)
+
+fail_single <- matrix(NA, N_SAMPLES, n_stages)
+for (i in 1:n_stages) {
+  fail_single[, i] <- rbeta(N_SAMPLES, prior_fail_detect_a[i], prior_fail_detect_b[i])
+}
+
+compound_red <- rbeta(N_SAMPLES, prior_compound_red$a, prior_compound_red$b)
+
+bias_red <- matrix(NA, N_SAMPLES, n_stages)
+for (i in 1:n_stages) {
+  bias_red[, i] <- rbeta(N_SAMPLES, prior_bias_a[i], prior_bias_b[i])
+}
+
+# --- MODEL 1: ADDITIVE (independent detection, Swiss cheese) ---
+add_surv <- matrix(NA, N_SAMPLES, n_stages)
+cur <- rep(1, N_SAMPLES)
+for (i in 1:n_stages) {
+  cur <- cur * fail_single[, i]
+  add_surv[, i] <- cur
+}
+
+# --- MODEL 2: STRUCTURAL (compound error types, beta = 0) ---
+str_surv <- matrix(NA, N_SAMPLES, n_stages)
+cur <- rep(1, N_SAMPLES)
+for (i in 1:n_stages) {
+  cascade <- 1 + 0.1 * (i - 1)
+  eff_red <- pmin(1.0, compound_red * cascade)
+  fail_c <- fail_single[, i] + (1 - fail_single[, i]) * eff_red
+  fail_c <- pmin(1.0, fail_c)
+  cur <- cur * fail_c
+  str_surv[, i] <- cur
+}
+
+# --- MODEL 3: FULL COMPOUND (compound beta_i) ---
+cmp_surv <- matrix(NA, N_SAMPLES, n_stages)
+cur <- rep(1, N_SAMPLES)
+for (i in 1:n_stages) {
+  cascade <- 1 + 0.1 * (i - 1)
+  eff_red <- pmin(1.0, compound_red * cascade)
+  fail_c <- fail_single[, i] + (1 - fail_single[, i]) * eff_red
+  fail_c <- pmin(1.0, fail_c)
+  remain <- 1 - fail_c
+  fail_cb <- fail_c + remain * bias_red[, i]
+  fail_cb <- pmin(1.0, fail_cb)
+  cur <- cur * fail_cb
+  cmp_surv[, i] <- cur
+}
+
+
+################################################################################
+#                                                                              
+#  SECTION 3: POSTERIOR SUMMARIES                                               
+#                                                                              
+################################################################################
+
+psum <- function(x) {
+  c(mean=mean(x), median=median(x), sd=sd(x),
+    ci_lo=unname(quantile(x, 0.025)), ci_hi=unname(quantile(x, 0.975)))
+}
+
+cat(strrep("=", 70), "\n")
+cat("POSTERIOR: P(error reaches trial undetected)\n")
+cat(strrep("=", 70), "\n\n")
+cat(sprintf("  %-28s %8s %8s %20s\n", "Model", "Mean", "Median", "95% CI"))
+cat(strrep("-", 68), "\n")
+
+for (nm in list(
+  list("Additive", add_surv[, n_stages]),
+  list("Structural (beta=0)", str_surv[, n_stages]),
+  list("Full compound", cmp_surv[, n_stages])
+)) {
+  s <- psum(nm[[2]])
+  cat(sprintf("  %-28s %6.1f%%  %6.1f%%  [%5.1f%%, %5.1f%%]\n",
+              nm[[1]], s["mean"]*100, s["median"]*100, s["ci_lo"]*100, s["ci_hi"]*100))
+}
+
+ratio <- cmp_surv[, n_stages] / pmax(add_surv[, n_stages], 1e-10)
+ratio_clean <- ratio[is.finite(ratio) & ratio < 500]
+rs <- psum(ratio_clean)
+
+cat(sprintf("\n  Compound/Additive ratio:    %6.1fx   %6.1fx  [%5.1fx, %5.1fx]\n",
+            rs["mean"], rs["median"], rs["ci_lo"], rs["ci_hi"]))
+
+p_gt1 <- mean(cmp_surv[,n_stages] > add_surv[,n_stages])
+p_gt2 <- mean(cmp_surv[,n_stages] > 2*add_surv[,n_stages])
+p_gt3 <- mean(cmp_surv[,n_stages] > 3*add_surv[,n_stages])
+
+cat(sprintf("\n  P(compound > additive):     %.4f\n", p_gt1))
+cat(sprintf("  P(compound > 2x additive):  %.4f\n", p_gt2))
+cat(sprintf("  P(compound > 3x additive):  %.4f\n", p_gt3))
+
+# Stage-by-stage
+cat("\n", strrep("=", 70), "\n", sep="")
+cat("STAGE-BY-STAGE POSTERIOR MEANS\n")
+cat(strrep("=", 70), "\n\n")
+cat(sprintf("  %-25s %10s %12s %12s\n", "Stage", "Additive", "Structural", "Compound"))
+cat(strrep("-", 62), "\n")
+for (i in 1:n_stages) {
+  cat(sprintf("  %-25s %8.1f%%  %10.1f%%  %10.1f%%\n",
+              stage_names[i],
+              mean(add_surv[,i])*100, mean(str_surv[,i])*100, mean(cmp_surv[,i])*100))
+}
+
+
+################################################################################
+#                                                                              
+#  SECTION 4: PRIOR SENSITIVITY ANALYSIS                                       
+#                                                                              
+################################################################################
+
+cat("\n", strrep("=", 70), "\n", sep="")
+cat("PRIOR SENSITIVITY ANALYSIS\n")
+cat(strrep("=", 70), "\n\n")
+
+run_sensitivity <- function(label, a, b) {
+  cr <- rbeta(N_SAMPLES, a, b)
+  surv <- rep(1, N_SAMPLES)
+  for (i in 1:n_stages) {
+    cascade <- 1 + 0.1*(i-1)
+    er <- pmin(1, cr * cascade)
+    fc <- fail_single[,i] + (1 - fail_single[,i]) * er
+    fc <- pmin(1, fc)
+    rem <- 1 - fc
+    fb <- fc + rem * bias_red[,i]
+    fb <- pmin(1, fb)
+    surv <- surv * fb
+  }
+  r <- surv / pmax(add_surv[,n_stages], 1e-10)
+  r <- r[is.finite(r) & r < 500]
+  cat(sprintf("  %s: Beta(%d, %d), mean = %.3f\n", label, a, b, a/(a+b)))
+  cat(sprintf("    Posterior P(reaches trial): mean=%.1f%%, 95%% CI [%.1f%%, %.1f%%]\n",
+              mean(surv)*100, quantile(surv,.025)*100, quantile(surv,.975)*100))
+  cat(sprintf("    Compound/Additive ratio: median=%.1fx\n", median(r)))
+  cat(sprintf("    P(compound > additive): %.4f\n\n",
+              mean(surv > add_surv[,n_stages])))
+  surv
+}
+
+sens_primary    <- run_sensitivity("Primary",        2, 3)
+sens_sceptical  <- run_sensitivity("Sceptical",      1, 5)
+sens_v_sceptic  <- run_sensitivity("Very sceptical", 1, 10)
+
+
+################################################################################
+#                                                                              
+#  SECTION 5: FIGURES                                                           
+#                                                                              
+################################################################################
+
+col_add <- "#2563EB"; col_str <- "#D97706"; col_cmp <- "#991B1B"
+
+draw_band <- function(x, mat, col_line, col_fill, pch_sym, lwd_val=2.5) {
+  means <- colMeans(mat) * 100
+  lo <- apply(mat, 2, quantile, 0.025) * 100
+  hi <- apply(mat, 2, quantile, 0.975) * 100
+  polygon(c(x, rev(x)), c(lo, rev(hi)), col=col_fill, border=NA)
+  lines(x, means, col=col_line, lwd=lwd_val)
+  points(x, means, col=col_line, pch=pch_sym, cex=1.3, bg="white")
+  list(means=means, lo=lo, hi=hi)
+}
+
+# ============================================================
+# FIGURE 1: Multi-panel posterior summary
+# ============================================================
+
+for (fmt in c("png", "svg")) {
+  fname <- file.path(output_dir, paste0("Figure3_Bayesian_Posterior.", fmt))
+  if (fmt == "png") png(fname, width=14, height=10, units="in", res=300)
+  if (fmt == "svg") svg(fname, width=14, height=10)
+
+  layout(matrix(c(1,1,2,3), 2, 2, byrow=TRUE), heights=c(1.1, 1))
+
+  # Panel A
+  par(mar=c(5,5,4,8))
+  x <- 1:n_stages
+  plot(NULL, xlim=c(0.7, n_stages+1.2), ylim=c(0,100),
+       xlab="", ylab="P(error survives detection) %", xaxt="n", main="", las=1)
+  title("A. Posterior propagation curves with 95% credible intervals", adj=0, font.main=2)
+  axis(1, at=x, labels=stage_names, cex.axis=0.85, padj=0.3)
+  abline(h=seq(0,100,20), col="grey90", lwd=0.5)
+  a_res <- draw_band(x, add_surv, col_add, adjustcolor(col_add,.15), 16)
+  s_res <- draw_band(x, str_surv, col_str, adjustcolor(col_str,.15), 15)
+  c_res <- draw_band(x, cmp_surv, col_cmp, adjustcolor(col_cmp,.15), 18)
+  for (res in list(list(a_res,col_add),list(s_res,col_str),list(c_res,col_cmp))) {
+    r <- res[[1]]; cl <- res[[2]]
+    text(n_stages+.25, r$means[n_stages],
+         sprintf("%.1f%%\n[%.0f-%.0f%%]", r$means[n_stages], r$lo[n_stages], r$hi[n_stages]),
+         cex=.7, font=2, col=cl, adj=0)
+  }
+  legend("topright",
+         legend=c(expression(E[additive]), expression(E[structural]~(beta==0)),
+                  expression(E[compound]~"(compound"~beta[i]~")")),
+         col=c(col_add,col_str,col_cmp), lwd=2.5, pch=c(16,15,18),
+         pt.cex=1.2, cex=.8, bg="white", box.col="grey70")
+
+  # Panel B
+  par(mar=c(5,5,4,2))
+  d_a <- density(add_surv[,n_stages]*100, from=0, to=100, n=512)
+  d_s <- density(str_surv[,n_stages]*100, from=0, to=100, n=512)
+  d_c <- density(cmp_surv[,n_stages]*100, from=0, to=100, n=512)
+  ymax <- max(d_a$y, d_s$y, d_c$y)*1.05
+  plot(d_a, xlim=c(0,100), ylim=c(0,ymax), col=col_add, lwd=2, main="",
+       xlab="P(error reaches trial) %", ylab="Posterior density", las=1)
+  title("B. Posterior distributions at trial", adj=0, font.main=2)
+  polygon(d_a$x, d_a$y, col=adjustcolor(col_add,.3), border=NA)
+  polygon(d_s$x, d_s$y, col=adjustcolor(col_str,.3), border=NA)
+  polygon(d_c$x, d_c$y, col=adjustcolor(col_cmp,.3), border=NA)
+  lines(d_a, col=col_add, lwd=2); lines(d_s, col=col_str, lwd=2); lines(d_c, col=col_cmp, lwd=2)
+  abline(v=mean(add_surv[,n_stages])*100, col=col_add, lwd=1.5, lty=2)
+  abline(v=mean(str_surv[,n_stages])*100, col=col_str, lwd=1.5, lty=2)
+  abline(v=mean(cmp_surv[,n_stages])*100, col=col_cmp, lwd=1.5, lty=2)
+  legend("topright", legend=c(expression(E[additive]),expression(E[structural]),expression(E[compound])),
+         col=c(col_add,col_str,col_cmp), lwd=2, cex=.8, bg="white", box.col="grey70")
+
+  # Panel C
+  par(mar=c(5,5,4,2))
+  rc <- ratio_clean[ratio_clean < 50]
+  hist(rc, breaks=80, freq=FALSE, col=adjustcolor(col_cmp,.5), border=NA, main="",
+       xlab="Compound / Additive ratio", ylab="Posterior density", las=1)
+  title("C. Posterior ratio: compound vs additive", adj=0, font.main=2)
+  abline(v=1, col=col_add, lwd=2)
+  abline(v=median(rc), col=col_cmp, lwd=2, lty=2)
+  legend("topright",
+         legend=c("Parity (ratio = 1)", sprintf("Median = %.1fx", median(rc)),
+                  sprintf("P(ratio > 1) = %.1f%%", p_gt1*100)),
+         col=c(col_add,col_cmp,NA), lwd=c(2,2,NA), lty=c(1,2,NA),
+         text.col=c("black","black",col_cmp), text.font=c(1,1,2),
+         cex=.8, bg="white", box.col="grey70")
+
+  mtext(paste0(
+    "Priors: P(error) Beta(4,7) from Magesh+(2025), Halford&Webster(2024), Reuel+(2025), Peters&Chin-Yee(2025), Dahl+(2024). ",
+    "P(fail detect) Beta(4-6,3-5) from Saura&Arago(2021), Lyell&Coiera(2017), Horowitz+(2024). ",
+    "Compound Beta(2,3) Peters&Chin-Yee(2025). Bias Beta(1-3,5-10) Dror+(2006), Parasuraman&Manzey(2010). ",
+    "N=", format(N_SAMPLES, big.mark=","), " MC samples."),
+    side=1, line=-0.5, outer=TRUE, cex=.5, col="grey50", font=3)
+  dev.off()
+}
+cat("Figure 1 (Posteriors) saved.\n")
+
+
+# ============================================================
+# FIGURE 2: Prior distributions
+# ============================================================
+
+cols_stage <- c("#7C3AED","#DB2777","#EA580C","#CA8A04","#059669")
+
+for (fmt in c("png", "svg")) {
+  fname <- file.path(output_dir, paste0("Figure_Priors.", fmt))
+  if (fmt == "png") png(fname, width=14, height=9, units="in", res=300)
+  if (fmt == "svg") svg(fname, width=14, height=9)
+
+  par(mfrow=c(2,2), mar=c(4.5,4.5,3.5,1.5))
+  xb <- seq(0, 1, length.out=500)
+
+  # A
+  y <- dbeta(xb, prior_error_gen$a, prior_error_gen$b)
+  plot(xb, y, type="l", col="#1D4ED8", lwd=2, xlab="Probability", ylab="Density", las=1,
+       main="A. P(AI error at generation)")
+  mtext("Well-informed: 5 empirical sources", cex=.7, col="grey50")
+  polygon(c(xb,rev(xb)), c(y,rep(0,length(xb))), col=adjustcolor("#3B82F6",.3), border=NA)
+  lines(xb, y, col="#1D4ED8", lwd=2)
+  abline(v=4/11, lty=2, col="#1D4ED8", lwd=1.5)
+  text(.75, max(y)*.85, sprintf("Beta(4, 7)\nMean = 0.364"), cex=.8, col="#1D4ED8")
+
+  # B
+  ymax <- 0
+  for (i in 1:n_stages) ymax <- max(ymax, max(dbeta(xb, prior_fail_detect_a[i], prior_fail_detect_b[i])))
+  plot(NULL, xlim=c(0,1), ylim=c(0,ymax*1.05), xlab="Probability", ylab="Density", las=1,
+       main="B. P(fail to detect | single error)")
+  mtext("Moderately informed: meta-analyses + domain studies", cex=.7, col="grey50")
+  for (i in 1:n_stages) lines(xb, dbeta(xb, prior_fail_detect_a[i], prior_fail_detect_b[i]), col=cols_stage[i], lwd=2)
+  legend("topleft", legend=paste("Stage",1:5), col=cols_stage, lwd=2, cex=.7, bg="white", box.col="grey70")
+
+  # C
+  y <- dbeta(xb, prior_compound_red$a, prior_compound_red$b)
+  plot(xb, y, type="l", col="#92400E", lwd=2, xlab="Fraction of detection eliminated", ylab="Density", las=1,
+       main="C. Compound detection reduction")
+  mtext("Weakly informed: Peters & Chin-Yee (2025) + structural constraint", cex=.7, col="grey50")
+  polygon(c(xb,rev(xb)), c(y,rep(0,length(xb))), col=adjustcolor("#D97706",.3), border=NA)
+  lines(xb, y, col="#92400E", lwd=2)
+  abline(v=.4, lty=2, col="#92400E", lwd=1.5)
+  text(.8, max(y)*.85, sprintf("Beta(2, 3)\nMean = 0.400"), cex=.8, col="#92400E")
+
+  # D
+  ymax <- 0
+  for (i in 1:n_stages) ymax <- max(ymax, max(dbeta(xb, prior_bias_a[i], prior_bias_b[i])))
+  plot(NULL, xlim=c(0,1), ylim=c(0,ymax*1.05), xlab="Fraction of remaining detection eliminated", ylab="Density", las=1,
+       main="D. Cognitive bias amplification")
+  mtext("Weakly informed: individual bias studies, no compound data", cex=.7, col="grey50")
+  for (i in 1:n_stages) lines(xb, dbeta(xb, prior_bias_a[i], prior_bias_b[i]), col=cols_stage[i], lwd=2)
+  legend("topright", legend=paste("Stage",1:5), col=cols_stage, lwd=2, cex=.7, bg="white", box.col="grey70")
+
+  dev.off()
+}
+cat("Figure 2 (Priors) saved.\n")
+
+
+################################################################################
+#                                                                              
+#  SECTION 6: SAVE ALL DATA                                                    
+#                                                                              
+################################################################################
+
+# --- 1. Prior specifications ---
+prior_table <- data.frame(
+  Parameter = c(
+    "P(AI error at generation)",
+    paste0("P(fail detect) Stage ", 1:5, ": ",
+           c("Officer","Supervisor","Forensics","Prosecution","Trial")),
+    "Compound detection reduction",
+    paste0("Cognitive bias Stage ", 1:5, ": ",
+           c("AI generation","Supervisor","Forensics","Prosecution","Trial"))
+  ),
+  Distribution = c(
+    sprintf("Beta(%d, %d)", prior_error_gen$a, prior_error_gen$b),
+    sprintf("Beta(%d, %d)", prior_fail_detect_a, prior_fail_detect_b),
+    sprintf("Beta(%d, %d)", prior_compound_red$a, prior_compound_red$b),
+    sprintf("Beta(%.1f, %d)", prior_bias_a, prior_bias_b)
+  ),
+  Mean = round(c(
+    prior_error_gen$a / (prior_error_gen$a + prior_error_gen$b),
+    prior_fail_detect_a / (prior_fail_detect_a + prior_fail_detect_b),
+    prior_compound_red$a / (prior_compound_red$a + prior_compound_red$b),
+    prior_bias_a / (prior_bias_a + prior_bias_b)
+  ), 3),
+  CI95_Lower = round(c(
+    qbeta(0.025, prior_error_gen$a, prior_error_gen$b),
+    mapply(qbeta, 0.025, prior_fail_detect_a, prior_fail_detect_b),
+    qbeta(0.025, prior_compound_red$a, prior_compound_red$b),
+    mapply(qbeta, 0.025, prior_bias_a, prior_bias_b)
+  ), 3),
+  CI95_Upper = round(c(
+    qbeta(0.975, prior_error_gen$a, prior_error_gen$b),
+    mapply(qbeta, 0.975, prior_fail_detect_a, prior_fail_detect_b),
+    qbeta(0.975, prior_compound_red$a, prior_compound_red$b),
+    mapply(qbeta, 0.975, prior_bias_a, prior_bias_b)
+  ), 3),
+  Strength = c(
+    "Well-informed (5 sources)",
+    rep("Moderately informed", 5),
+    "Weakly informed",
+    rep("Weakly informed", 5)
+  ),
+  Key_Source_or_Bias = c(
+    "Magesh, Halford, Reuel, Peters, Dahl",
+    "Automation bias (RisCanvi 96.8% compliance)",
+    "Automation bias + authority gradient",
+    "Contextual bias (Dror et al. 2006)",
+    "Confirmation bias + institutional pressure",
+    "Adversarial testing + belief perseverance",
+    "Peters & Chin-Yee (2025) + structural constraint",
+    "None (no human actor)",
+    "Automation bias (Parasuraman & Manzey 2010)",
+    "Anchoring + contextual bias (Dror 2006, 2025)",
+    "Confirmation bias + belief perseverance",
+    "Belief perseverance + confirmation bias"
+  ),
+  stringsAsFactors = FALSE
+)
+write.csv(prior_table, file.path(output_dir, "prior_specifications.csv"), row.names=FALSE)
+
+# --- 2. Empirical sources ---
+sources_table <- data.frame(
+  Category = c(
+    rep("AI Error Rates", 5), rep("Detection Failure", 6),
+    rep("Compound Interaction", 2), rep("Cognitive Bias", 4)
+  ),
+  Study = c(
+    "Dahl et al. (2024)", "Halford & Webster (2024)",
+    "Magesh et al. (2025)", "Reuel et al. (2025)", "Peters & Chin-Yee (2025)",
+    "Saura & Arago (2021)", "Lyell & Coiera (2017)",
+    "Horowitz et al. (2024)", "Mosier & Manzey (2019)",
+    "Grgic-Hlaca et al. (2019)", "Romeo & Conti (2025)",
+    "Peters & Chin-Yee (2025)", "Structural constraint",
+    "Dror et al. (2006)", "Parasuraman & Manzey (2010)",
+    "Dror (2025)", "Romeo & Conti (2025)"
+  ),
+  Citation = c(
+    "J. Legal Analysis 16(1), 64-93",
+    "J. Crim. Research, Policy & Practice",
+    "Stanford HAI Working Paper",
+    "arXiv preprint",
+    "Artificial Intelligence in Medicine",
+    "RisCanvi government report",
+    "JAMIA 24(2), 423-431",
+    "National security AI study",
+    "HCI International proceedings",
+    "Algorithmic fairness study",
+    "Cognitive Research 186",
+    "Artificial Intelligence in Medicine",
+    "N/A (logical entailment)",
+    "Forensic Science Intl 156(1), 74-78",
+    "Human Factors 52(3), 381-410",
+    "Handbook of Legal Reasoning",
+    "Cognitive Research 186"
+  ),
+  Key_Finding = c(
+    "58-88% hallucination on verifiable legal questions",
+    "37.5% error on THRIVE risk classifications (n=100)",
+    "17-33% incorrect info in legal RAG tools (n=202)",
+    "~33% incorrect domain-specific reasoning",
+    "26-73% overgeneralisation in clinical summaries",
+    "96.8% compliance; 3.2% disagreement despite 18% validity",
+    "Commission errors across domains; accountability ineffective",
+    "~24% commission rate with high-confidence AI",
+    "Automation bias robust across domains and expertise",
+    "Low AB when error rate disclosed; high when unknown",
+    "AI errors compromise judgment even after accurate initial assessment",
+    "Co-occurring surface competence doubled detection failure",
+    "Compound errors exploit different detection gaps simultaneously",
+    "17% of forensic decisions changed by biasing context",
+    "Automation bias robust in experts/novices; training-resistant",
+    "Bias cascade and snowball effects across justice stages",
+    "AI errors override accurate prior human judgment"
+  ),
+  Quantitative_Estimate = c(
+    "0.58-0.88", "0.375", "0.17-0.33", "~0.33", "0.26-0.73",
+    "0.968 compliance", "Systematic review", "~0.24",
+    "Meta-analysis", "Conditional", "Experimental",
+    "~2x multiplier", "Direction only",
+    "0.17 change rate", "Robust effect", "Qualitative", "Experimental"
+  ),
+  Prior_Informed = c(
+    rep("Prior 1: P(AI error)", 5),
+    rep("Prior 2: P(fail detect)", 6),
+    rep("Prior 3: Compound reduction", 2),
+    rep("Prior 4: Cognitive bias", 4)
+  ),
+  stringsAsFactors = FALSE
+)
+write.csv(sources_table, file.path(output_dir, "empirical_sources.csv"), row.names=FALSE)
+
+# --- 3. Posterior summaries ---
+post_df <- data.frame(
+  Stage = rep(stage_names, 3),
+  Stage_Number = rep(1:5, 3),
+  Model = rep(c("Additive","Structural","Compound"), each=5),
+  Mean = round(c(colMeans(add_surv), colMeans(str_surv), colMeans(cmp_surv)), 4),
+  Median = round(c(apply(add_surv,2,median), apply(str_surv,2,median), apply(cmp_surv,2,median)), 4),
+  CI95_Lower = round(c(apply(add_surv,2,quantile,.025), apply(str_surv,2,quantile,.025), apply(cmp_surv,2,quantile,.025)), 4),
+  CI95_Upper = round(c(apply(add_surv,2,quantile,.975), apply(str_surv,2,quantile,.975), apply(cmp_surv,2,quantile,.975)), 4),
+  stringsAsFactors = FALSE
+)
+write.csv(post_df, file.path(output_dir, "posterior_summaries.csv"), row.names=FALSE)
+
+# --- 4. Sensitivity analysis ---
+sens_df <- data.frame(
+  Prior_Label = c("Primary Beta(2,3)", "Sceptical Beta(1,5)", "Very sceptical Beta(1,10)"),
+  Prior_Mean = c(0.400, 0.167, 0.091),
+  Posterior_Mean_Pct = round(c(
+    mean(cmp_surv[,n_stages]), mean(sens_sceptical), mean(sens_v_sceptic)
+  ) * 100, 1),
+  Posterior_CI_Lo_Pct = round(c(
+    quantile(cmp_surv[,n_stages],.025), quantile(sens_sceptical,.025), quantile(sens_v_sceptic,.025)
+  ) * 100, 1),
+  Posterior_CI_Hi_Pct = round(c(
+    quantile(cmp_surv[,n_stages],.975), quantile(sens_sceptical,.975), quantile(sens_v_sceptic,.975)
+  ) * 100, 1),
+  Median_Ratio = round(c(
+    median(ratio_clean),
+    median({r<-sens_sceptical/pmax(add_surv[,n_stages],1e-10); r[is.finite(r)&r<500]}),
+    median({r<-sens_v_sceptic/pmax(add_surv[,n_stages],1e-10); r[is.finite(r)&r<500]})
+  ), 1),
+  P_GT_Additive = round(c(
+    mean(cmp_surv[,n_stages] > add_surv[,n_stages]),
+    mean(sens_sceptical > add_surv[,n_stages]),
+    mean(sens_v_sceptic > add_surv[,n_stages])
+  ), 4),
+  stringsAsFactors = FALSE
+)
+write.csv(sens_df, file.path(output_dir, "sensitivity_analysis.csv"), row.names=FALSE)
+
+# --- 5. Raw samples (n=1000) ---
+raw_df <- data.frame(
+  sample_id = 1:1000,
+  error_gen = round(error_gen[1:1000], 4),
+  compound_reduction = round(compound_red[1:1000], 4),
+  additive_trial = round(add_surv[1:1000, n_stages], 4),
+  structural_trial = round(str_surv[1:1000, n_stages], 4),
+  compound_trial = round(cmp_surv[1:1000, n_stages], 4)
+)
+for (i in 1:n_stages) {
+  raw_df[[paste0("fail_detect_stage",i)]] <- round(fail_single[1:1000,i], 4)
+  raw_df[[paste0("bias_red_stage",i)]] <- round(bias_red[1:1000,i], 4)
+}
+write.csv(raw_df, file.path(output_dir, "posterior_samples_n1000.csv"), row.names=FALSE)
+
+# --- 6. Model equations ---
+eq_text <- '
+TAXONOMY OF BULLSHIT — Formal Model Equations
+===============================================
+
+1. ADDITIVE MODEL (Swiss cheese / independence assumption)
+   P(error reaches stage k) = PROD_{i=1}^{k} P(fail_detect_i)
+
+2. STRUCTURAL MODEL (beta = 0)
+   P(fail_detect_i | compound) = P(fail_detect_i | single)
+     + [1 - P(fail_detect_i | single)] * compound_reduction * cascade_i
+   where cascade_i = 1 + 0.1 * (i - 1)
+
+3. COMPOUND MODEL (compound beta_i)
+   P(fail_detect_i | compound, bias) = P(fail_detect_i | compound)
+     + [1 - P(fail_detect_i | compound)] * bias_reduction_i
+
+beta_i is COMPOUND: beta_i = PROD_j(1 + beta_ij) - 1
+where beta_ij = susceptibility of stage i to cognitive bias j
+
+KEY INSIGHT: When compound_reduction > 0 OR bias_reduction > 0 at
+multiple stages -> geometric (not linear) error growth.
+
+BAYESIAN FRAMEWORK:
+All parameters drawn from Beta priors, propagated via Monte Carlo
+(N = 50,000), generating posterior distributions for comparison.
+Key test: does 95% CI for compound/additive ratio exclude 1.0?
+'
+writeLines(eq_text, file.path(output_dir, "model_equations.txt"))
+
+
+################################################################################
+#  FILE MANIFEST                                                               
+################################################################################
+
+cat("\n", strrep("=", 70), "\n", sep="")
+cat("FILES SAVED TO:", output_dir, "\n")
+cat(strrep("=", 70), "\n\n")
+flist <- list.files(output_dir, full.names=TRUE)
+for (f in flist) {
+  sz <- file.info(f)$size
+  cat(sprintf("  %-50s %s\n", basename(f),
+              ifelse(sz>1e6, sprintf("%.1fMB",sz/1e6), sprintf("%.0fKB",sz/1e3))))
+}
+cat("\n", strrep("=", 70), "\n", sep="")
+cat("MODEL COMPLETE\n")
+cat(strrep("=", 70), "\n")
